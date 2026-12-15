@@ -4,6 +4,10 @@ Notable changes to the RSVP app, newest first. See `plan.md`/`design.md` for the
 broader feature history (v1 → v3); this file tracks discrete fixes and changes
 made along the way.
 
+## 2026-12-15 — Guest list: edit a household where it is
+
+**Fix:** tapping **Edit** on a household further down the guest list opened the form at the very top of the list, so you had to scroll all the way back up to make changes. The form now opens in place of that household's row. If the form's heading would end up under the sticky dashboard bar or below the screen, the page scrolls just enough to show it. **+ Add household** still opens its form at the top.
+
 ## 2026-11-13 — 3D: nothing pokes through a loft; stairs open onto it
 
 **Fix:** in 3D, ground-floor items that ran up to the 3.4 m ceiling poked through a loft (2.5 m) when it was above them. That covered fireplace chimneys, pillars, timber posts, windows and curtains, plus the stairs' handrail posts. Under any part of a loft they now stop just below its floor, so pillars and posts look like they hold the loft up.
