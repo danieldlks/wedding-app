@@ -1,4 +1,4 @@
-import { rowToRecord, genId, genInviteCode, listAllRecords, listSeating, getSiteSettings, putSetting, isValidDate, resolveEvents, isHexColor, getLevels, cleanLevels, isLevelId } from "../_lib/db.js";
+import { rowToRecord, genId, genInviteCode, listAllRecords, listSeating, getSiteSettings, putSetting, isValidDate, resolveEvents, isHexColor, getLevels, cleanLevels, isLevelId, addIntroPhoto, cleanLandingIntro, pruneIntroPhotos } from "../_lib/db.js";
 import { isValidTimeZone } from "../_lib/time.js";
 import { sendEmail, getEmailQuota } from "../_lib/email.js";
 import { renderUpdateEmail, renderReminderEmail, recipientFor } from "../_lib/templates.js";
@@ -133,8 +133,25 @@ export async function onRequestPost({ request, env }) {
       if (payload?.notifications && "rsvpAlerts" in payload.notifications) {
         writes.push(["admin_rsvp_alerts", payload.notifications.rsvpAlerts ? "" : "off"]);
       }
+      // Landing photo intro. No photos (or null) = no intro.
+      let introKeep = null;
+      if ("landingIntro" in (payload || {})) {
+        const { clean, error } = await cleanLandingIntro(env.DB, payload.landingIntro);
+        if (error) return new Response(error, { status: 400 });
+        writes.push(["landing_intro", clean && clean.photos.length ? JSON.stringify(clean) : ""]);
+        introKeep = clean ? clean.photos.map(ph => ph.id) : [];
+      }
       for (const [key, value] of writes) await putSetting(env.DB, key, value);
+      if (introKeep) await pruneIntroPhotos(env.DB, introKeep);
       return Response.json(await getSiteSettings(env.DB));
+    }
+
+    // Upload one landing-intro photo. It isn't shown to guests until the
+    // intro settings that list it are saved (unsaved uploads are pruned then).
+    case "intro-upload-photo": {
+      const r = await addIntroPhoto(env.DB, payload);
+      if (r.error) return new Response(r.error, { status: 400 });
+      return Response.json(r);
     }
 
     // Gift registry (see functions/_lib/registry.js). Each change returns the

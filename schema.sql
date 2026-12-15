@@ -135,3 +135,18 @@ CREATE TABLE IF NOT EXISTS registry_reservations (
   created_at TEXT NOT NULL,
   UNIQUE (item_id, invite_code)
 );
+
+-- Landing photo intro (admin Settings → Landing photos). The photos
+-- themselves, already resized/compressed in the browser before upload
+-- (~200–400 KB JPEG each, EXIF/GPS stripped by the re-encode). Which photos
+-- play, in what order, with what text, is the 'landing_intro' JSON row in
+-- app_settings; saving it deletes any photo here it no longer lists.
+-- Served by functions/photos/intro/[id].js.
+-- DEPLOY NOTE: new table — run this statement on the remote database before
+-- deploying the landing-photo code.
+CREATE TABLE IF NOT EXISTS intro_photos (
+  id TEXT PRIMARY KEY,
+  mime TEXT NOT NULL,
+  data BLOB NOT NULL,
+  created_at TEXT NOT NULL
+);

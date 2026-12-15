@@ -9,6 +9,28 @@ const FloorPlan3D = lazy(() => import("./FloorPlan3D.jsx"));
 /* =========================================================
    CONFIG — edit this block to personalise the invitation
    ========================================================= */
+// Landing photo intro (EXPERIMENTAL). Plays full-screen over the seal page the
+// first time a guest opens their invite, then fades away to reveal the seal.
+// The admin picks the photos, their order and the optional text in Settings →
+// Landing photos (saved as siteSettings.landingIntro); no photos = no intro.
+//   photos[].caption  small line over that photo (e.g. "Adelaide, 2021")
+//   title / subtitle  shown over the last photo (e.g. names and the date)
+const INTRO_SPEEDS = [[3.4, "Slow"], [2.6, "Normal"], [2, "Quick"]];
+const INTRO_MAX_PHOTOS = 12;
+const introPhotoUrl = id => `/photos/intro/${id}`;
+function landingIntroFrom(settings) {
+  const li = settings?.landingIntro;
+  if (!li || !Array.isArray(li.photos) || li.photos.length === 0) return null;
+  return {
+    photos: li.photos.map(p => ({ src: introPhotoUrl(p.id), caption: p.caption || "" })),
+    title: li.title || "", subtitle: li.subtitle || "",
+    secondsPerPhoto: Number(li.secondsPerPhoto) || 2.6,
+  };
+}
+const INTRO_SEEN_KEY = code => `introSeen:${code}`;
+function introSeen(code) { try { return localStorage.getItem(INTRO_SEEN_KEY(code)) === "1"; } catch { return false; } }
+function markIntroSeen(code) { try { localStorage.setItem(INTRO_SEEN_KEY(code), "1"); } catch { /* private mode */ } }
+
 const CONFIG = {
   coupleNames: "Daniel & Faith",
   // DEFAULTS only: the admin edits each event's name, date, start time, time
@@ -232,6 +254,39 @@ async function apiAdmin(password, action, payload) {
   if (res.status === 401) { const e = new Error("Unauthorized"); e.code = 401; throw e; }
   if (!res.ok) { const e = new Error("admin request failed"); e.status = res.status; e.detail = await res.text().catch(() => ""); throw e; }
   return await res.json();
+}
+
+// Landing photos: shrink in the browser before upload (long edge 1600 px,
+// JPEG). Re-encoding also drops EXIF, so no GPS location leaves the phone.
+const INTRO_MAX_EDGE = 1600;
+async function compressIntroPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error("unreadable"));
+      i.src = url;
+    });
+    const scale = Math.min(1, INTRO_MAX_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+    for (const q of [0.82, 0.7, 0.55]) {
+      const blob = await new Promise(r => canvas.toBlob(r, "image/jpeg", q));
+      if (blob && (blob.size <= 600_000 || q === 0.55)) return blob;
+    }
+    throw new Error("encode failed");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+async function blobToBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
 
 /* =========================================================
@@ -488,6 +543,28 @@ textarea.settings-input.settings-input-short{min-height:64px;}
 .spinner{width:16px;height:16px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;display:inline-block;animation:spin .7s linear infinite;vertical-align:-3px;margin-right:6px;}
 @keyframes spin{to{transform:rotate(360deg);}}
 .toast{position:fixed;bottom:calc(20px + var(--sab));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:12px 20px;border-radius:4px;font-size:13.5px;box-shadow:var(--shadow);z-index:60;}
+.intro-admin-item{display:flex;gap:14px;align-items:flex-start;}
+.intro-thumb{width:72px;height:96px;object-fit:cover;border-radius:8px;flex:none;background:var(--paper-2);}
+.intro-admin-fields{flex:1;min-width:0;}
+.spinner.dark{border-color:rgba(0,0,0,.2);border-top-color:var(--ink);}
+/* landing photo intro */
+.intro{position:fixed;inset:0;z-index:80;background:var(--ink);overflow:hidden;cursor:pointer;transition:opacity 1.3s ease;-webkit-tap-highlight-color:transparent;}
+.intro.leaving{opacity:0;pointer-events:none;}
+.intro.leaving.fast{transition-duration:.45s;}
+.intro-photo{position:absolute;inset:0;opacity:0;transition:opacity 1.4s ease;}
+.intro-photo img{width:100%;height:100%;object-fit:cover;display:block;transform-origin:50% 40%;}
+.intro-photo.on{opacity:1;}
+.intro-photo.on img{animation:intro-zoom var(--intro-zoom,4.5s) ease-out forwards;}
+@keyframes intro-zoom{from{transform:scale(1);}to{transform:scale(1.1);}}
+.intro-shade{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(20,26,21,.25),transparent 35%,transparent 55%,rgba(20,26,21,.65));pointer-events:none;}
+.intro-text{position:absolute;left:0;right:0;bottom:calc(64px + var(--sab));padding:0 28px;text-align:center;color:var(--paper);pointer-events:none;}
+.intro-caption{font-family:var(--display);font-style:italic;font-size:clamp(17px,4vw,22px);opacity:0;transform:translateY(8px);transition:opacity 1s ease .5s,transform 1s ease .5s;text-shadow:0 1px 12px rgba(0,0,0,.45);}
+.intro-title{font-family:var(--display);font-weight:500;font-size:clamp(34px,9vw,60px);line-height:1.05;opacity:0;transform:translateY(10px);transition:opacity 1.2s ease .6s,transform 1.2s ease .6s;text-shadow:0 2px 18px rgba(0,0,0,.5);}
+.intro-sub{margin-top:10px;font-size:13px;letter-spacing:.22em;text-transform:uppercase;color:var(--gold-soft);opacity:0;transition:opacity 1.2s ease 1.1s;}
+.intro-text.show .intro-caption,.intro-text.show .intro-title{opacity:1;transform:none;}
+.intro-text.show .intro-sub{opacity:1;}
+.intro-skip{position:absolute;right:calc(18px + var(--sar));bottom:calc(18px + var(--sab));font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.6);pointer-events:none;}
+@media(prefers-reduced-motion:reduce){.intro-photo.on img{animation:none;}.intro-caption,.intro-title{transform:none;}}
 @media(prefers-reduced-motion:reduce){.seal{transition:none;}}
 
 /* seat map */
@@ -810,6 +887,61 @@ function InvalidInvite() {
         We couldn't match this link to an invitation. Double-check the QR code or link you were sent, or reach out
         to {CONFIG.coupleNames} directly.
       </p>
+    </div>
+  );
+}
+
+function LandingIntro({ intro, onDone }) {
+  const photos = intro.photos;
+  const last = photos.length - 1;
+  const perMs = intro.secondsPerPhoto * 1000;
+  const hasTitle = !!(intro.title || intro.subtitle);
+  const [i, setI] = useState(0);
+  const [started, setStarted] = useState(false);
+  const [leaving, setLeaving] = useState(null); // null | "slow" | "fast"
+  const doneRef = useRef(false);
+  const finish = speed => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    setLeaving(speed);
+    setTimeout(onDone, speed === "fast" ? 450 : 1300);
+  };
+  // Start once the first photo has loaded (or after 2.5 s, so a slow
+  // connection never leaves the guest staring at a blank screen).
+  useEffect(() => {
+    let off = false;
+    const go = () => { if (!off) setStarted(true); };
+    const img = new Image();
+    img.onload = img.onerror = go;
+    img.src = photos[0].src;
+    const t = setTimeout(go, 2500);
+    return () => { off = true; clearTimeout(t); };
+  }, []);
+  useEffect(() => {
+    if (!started) return;
+    // The last photo lingers a little longer when it carries the title.
+    const t = setTimeout(() => (i < last ? setI(i + 1) : finish("slow")), i === last && hasTitle ? perMs + 1600 : perMs);
+    return () => clearTimeout(t);
+  }, [i, started]);
+  return (
+    <div className={`intro${leaving ? " leaving" : ""}${leaving === "fast" ? " fast" : ""}`} style={{ "--intro-zoom": `${(perMs + 1400) / 1000}s` }}
+      onClick={() => finish("fast")} role="button" tabIndex={0} aria-label="Skip intro"
+      onKeyDown={e => { if (e.key === "Enter" || e.key === " " || e.key === "Escape") finish("fast"); }}>
+      {photos.map((p, j) => (
+        <div key={j} className={`intro-photo${started && j <= i ? " on" : ""}`}>
+          <img src={p.src} alt="" draggable={false} />
+        </div>
+      ))}
+      <div className="intro-shade" />
+      {photos.map((p, j) => p.caption && j !== last && (
+        <div key={j} className={`intro-text${started && j === i ? " show" : ""}`}><div className="intro-caption">{p.caption}</div></div>
+      ))}
+      <div className={`intro-text${started && i === last ? " show" : ""}`}>
+        {photos[last].caption && <div className="intro-caption" style={hasTitle ? { marginBottom: 10 } : undefined}>{photos[last].caption}</div>}
+        {intro.title && <div className="intro-title">{intro.title}</div>}
+        {intro.subtitle && <div className="intro-sub">{intro.subtitle}</div>}
+      </div>
+      <div className="intro-skip">Tap to skip</div>
     </div>
   );
 }
@@ -3400,7 +3532,7 @@ function savedCapacityStr(site, id) { return site.capacities?.[id] != null ? Str
 function AdminSettings({ state, actions }) {
   const [open, setOpen] = useState("events");
   const toggle = id => () => setOpen(o => (o === id ? null : id));
-  const { deadlines, capacities, announcement, events, guestInfo, notifications } = state.siteSettings;
+  const { deadlines, capacities, announcement, events, guestInfo, landingIntro, notifications } = state.siteSettings;
   return (
     <div className="settings-page">
       <div className="settings-intro">
@@ -3411,6 +3543,7 @@ function AdminSettings({ state, actions }) {
       <DeadlineSettings key={JSON.stringify([deadlines, capacities])} state={state} actions={actions} open={open === "deadlines"} onToggle={toggle("deadlines")} />
       <AnnouncementSettings key={JSON.stringify(announcement)} state={state} actions={actions} open={open === "announcement"} onToggle={toggle("announcement")} />
       <GuestInfoSettings key={JSON.stringify(guestInfo)} state={state} actions={actions} open={open === "info"} onToggle={toggle("info")} />
+      <IntroPhotoSettings key={JSON.stringify(landingIntro)} state={state} actions={actions} open={open === "photos"} onToggle={toggle("photos")} />
       <NotificationSettings key={JSON.stringify(notifications)} state={state} actions={actions} open={open === "email"} onToggle={toggle("email")} />
     </div>
   );
@@ -3423,6 +3556,7 @@ const SETTINGS_ICONS = {
   announcement: <svg {...SETTINGS_ICON_PROPS}><path d="M3 11v2a1 1 0 0 0 1 1h3l5 4V6L7 10H4a1 1 0 0 0-1 1z" /><path d="M16 9a4 4 0 0 1 0 6" /></svg>,
   info: <svg {...SETTINGS_ICON_PROPS}><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>,
   email: <svg {...SETTINGS_ICON_PROPS}><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></svg>,
+  photos: <svg {...SETTINGS_ICON_PROPS}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="M21 16l-5-5-9 9" /></svg>,
 };
 
 function SettingsAccordion({ id, title, summary, open, onToggle, dirty, children }) {
@@ -3617,6 +3751,101 @@ function GuestInfoSettings({ state, actions, open, onToggle }) {
       <div className={`settings-actions ${dirty ? "dirty" : ""}`}>
         <button className="btn btn-primary" disabled={state.loading || !dirty || missingTitle} onClick={() => actions.saveSettings({ guestInfo: clean })}>
           {state.loading ? <><span className="spinner" />Saving…</> : !dirty ? "Guest information saved" : missingTitle ? "Every item needs a title" : "Save guest information"}
+        </button>
+      </div>
+    </SettingsAccordion>
+  );
+}
+
+function IntroPhotoSettings({ state, actions, open, onToggle }) {
+  const li = state.siteSettings.landingIntro;
+  const saved = {
+    photos: (li?.photos || []).map(p => ({ id: p.id, caption: p.caption || "" })),
+    title: li?.title || "", subtitle: li?.subtitle || "",
+    secondsPerPhoto: Number(li?.secondsPerPhoto) || 2.6,
+  };
+  const [photos, setPhotos] = useState(() => saved.photos.map(p => ({ ...p, key: genId() })));
+  const [title, setTitle] = useState(saved.title);
+  const [subtitle, setSubtitle] = useState(saved.subtitle);
+  const [speed, setSpeed] = useState(saved.secondsPerPhoto);
+  const [uploading, setUploading] = useState(null); // null | { done, total }
+  const [uploadErr, setUploadErr] = useState("");
+  const fileRef = useRef(null);
+  const clean = { photos: photos.map(p => ({ id: p.id, caption: p.caption.trim() })), title: title.trim(), subtitle: subtitle.trim(), secondsPerPhoto: speed };
+  const dirty = JSON.stringify(clean) !== JSON.stringify(saved);
+  const room = INTRO_MAX_PHOTOS - photos.length;
+  const update = (key, caption) => setPhotos(list => list.map(p => (p.key === key ? { ...p, caption } : p)));
+  const move = (idx, delta) => setPhotos(list => {
+    const next = [...list]; const [it] = next.splice(idx, 1); next.splice(idx + delta, 0, it); return next;
+  });
+  async function addFiles(fileList) {
+    const files = [...fileList].filter(f => f.type.startsWith("image/") || /\.(heic|heif)$/i.test(f.name)).slice(0, room);
+    if (!files.length) return;
+    setUploadErr("");
+    let failed = 0;
+    for (let i = 0; i < files.length; i++) {
+      setUploading({ done: i, total: files.length });
+      const id = await actions.uploadIntroPhoto(files[i]);
+      if (id) setPhotos(list => [...list, { id, caption: "", key: genId() }]);
+      else failed++;
+    }
+    setUploading(null);
+    if (failed) setUploadErr(`${failed} photo${failed === 1 ? "" : "s"} couldn't be added. Try a JPEG or PNG, or a different photo.`);
+  }
+  const summary = saved.photos.length
+    ? `${saved.photos.length} photo${saved.photos.length === 1 ? "" : "s"}${saved.title ? ` · “${saved.title}”` : ""}`
+    : "Off — guests go straight to the seal";
+
+  return (
+    <SettingsAccordion id="photos" title="Landing photos" summary={summary} open={open} onToggle={onToggle} dirty={dirty || !!uploading}>
+      <p className="settings-help">A short photo intro guests see the first time they open their invite, before the seal. Photos play in this order. Remove them all to turn the intro off. To watch it, use <strong>Preview as guest</strong> on any household.</p>
+      {photos.length === 0 && <p className="helptext" style={{ marginTop: 0 }}>No photos yet. Guests go straight to the seal.</p>}
+      {photos.map((p, idx) => (
+        <div className="settings-card intro-admin-item" key={p.key}>
+          <img className="intro-thumb" src={introPhotoUrl(p.id)} alt={`Photo ${idx + 1}`} />
+          <div className="intro-admin-fields">
+            <div className="field" style={{ marginBottom: 10 }}>
+              <label htmlFor={`intro-cap-${p.key}`}>Photo {idx + 1} caption (optional)</label>
+              <input id={`intro-cap-${p.key}`} className="settings-input" type="text" maxLength={80} value={p.caption}
+                placeholder="e.g. Where it started"
+                onChange={e => update(p.key, e.target.value)} />
+            </div>
+            <div className="settings-item-actions">
+              <button type="button" className="settings-clear" disabled={idx === 0} onClick={() => move(idx, -1)} aria-label={`Move photo ${idx + 1} up`}>Move up</button>
+              <button type="button" className="settings-clear" disabled={idx === photos.length - 1} onClick={() => move(idx, 1)} aria-label={`Move photo ${idx + 1} down`}>Move down</button>
+              <button type="button" className="settings-clear danger" onClick={() => setPhotos(list => list.filter(x => x.key !== p.key))} aria-label={`Remove photo ${idx + 1}`}>Remove</button>
+            </div>
+          </div>
+        </div>
+      ))}
+      <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={e => { addFiles(e.target.files); e.target.value = ""; }} />
+      {room > 0 ? (
+        <button type="button" className="settings-add" disabled={!!uploading} onClick={() => fileRef.current?.click()}>
+          {uploading ? <><span className="spinner dark" />Adding photo {uploading.done + 1} of {uploading.total}…</> : photos.length ? "+ Add more photos" : "+ Add photos"}
+        </button>
+      ) : <p className="helptext">That's the maximum of {INTRO_MAX_PHOTOS} photos.</p>}
+      {uploadErr && <div className="settings-warn" role="alert">{uploadErr}</div>}
+      {photos.length > 0 && (
+        <div className="settings-card">
+          <div className="field">
+            <label htmlFor="intro-title">Title over the last photo (optional)</label>
+            <input id="intro-title" className="settings-input" type="text" maxLength={60} value={title} placeholder="e.g. Daniel & Faith" onChange={e => setTitle(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="intro-subtitle">Line under the title (optional)</label>
+            <input id="intro-subtitle" className="settings-input" type="text" maxLength={60} value={subtitle} placeholder="e.g. 06 · 08 · 2027" onChange={e => setSubtitle(e.target.value)} />
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor="intro-speed">Speed</label>
+            <select id="intro-speed" className="settings-input" value={speed} onChange={e => setSpeed(Number(e.target.value))}>
+              {INTRO_SPEEDS.map(([s, label]) => <option key={s} value={s}>{label} — about {s} s per photo</option>)}
+            </select>
+          </div>
+        </div>
+      )}
+      <div className={`settings-actions ${dirty ? "dirty" : ""}`}>
+        <button className="btn btn-primary" disabled={state.loading || !dirty || !!uploading} onClick={() => actions.saveSettings({ landingIntro: clean })}>
+          {state.loading ? <><span className="spinner" />Saving…</> : uploading ? "Adding photos…" : !dirty ? "Landing photos saved" : "Save landing photos"}
         </button>
       </div>
     </SettingsAccordion>
@@ -3874,7 +4103,7 @@ export default function App() {
     guestList: {},
     // Admin-set site settings (per-event RSVP deadlines; capacities are admin-only).
     // Guests get theirs from /api/invite, the admin from "get-settings".
-    siteSettings: { deadlines: {}, capacities: {}, announcement: { message: "", until: "" }, events: {}, guestInfo: null },
+    siteSettings: { deadlines: {}, capacities: {}, announcement: { message: "", until: "" }, events: {}, guestInfo: null, landingIntro: null },
     // admin
     adminInput: "",
     adminPassword: "",
@@ -3886,6 +4115,7 @@ export default function App() {
     openRows: {},
     qrModalCode: null,
     householdDraft: null,
+    introPending: false,
     editingCode: null,
     // admin: email guests (see EmailGuestsPanel)
     emailKind: "update", // update | reminder
@@ -3961,7 +4191,7 @@ export default function App() {
     const data = await apiGetInvite(invite);
     if (data) {
       const { site, ...rec } = data;
-      patch({ ready: true, view: "guest-landing", inviteCode: invite, currentRecord: rec, siteSettings: { deadlines: {}, capacities: {}, announcement: { message: "", until: "" }, events: {}, guestInfo: null, ...site } });
+      patch({ ready: true, view: "guest-landing", introPending: !introSeen(invite), inviteCode: invite, currentRecord: rec, siteSettings: { deadlines: {}, capacities: {}, announcement: { message: "", until: "" }, events: {}, guestInfo: null, landingIntro: null, ...site } });
     } else {
       patch({ ready: true, view: "invalid-invite" });
     }
@@ -4674,6 +4904,17 @@ export default function App() {
     }
   }
 
+  // Returns the new photo's id, or null if it couldn't be read or uploaded.
+  async function uploadIntroPhoto(file) {
+    try {
+      const blob = await compressIntroPhoto(file);
+      const { id } = await apiAdmin(state.adminPassword, "intro-upload-photo", { mime: "image/jpeg", data: await blobToBase64(blob) });
+      return id;
+    } catch (e) {
+      return null;
+    }
+  }
+
   /* ---------- admin: email guests ---------- */
   // How many emails Gmail will still send today (asked of the Apps Script
   // relay) and where RSVP alerts go. Best-effort: a failure just hides the count.
@@ -4740,7 +4981,8 @@ export default function App() {
 
   function previewInvite(code) {
     const rec = state.guestList[code];
-    patch({ view: "guest-landing", inviteCode: code, currentRecord: rec, previewMode: true, adminAuthed: false });
+    // The admin preview always plays the intro, so you see what a first-time guest sees.
+    patch({ view: "guest-landing", introPending: true, inviteCode: code, currentRecord: rec, previewMode: true, adminAuthed: false });
   }
   function exitPreview() { patch({ view: "admin", adminAuthed: true, previewMode: false }); }
 
@@ -4794,7 +5036,7 @@ export default function App() {
     currentSelection, describeSelection, toggleSelect, boxSelect, selectAll, clearSelection, moveGroup, nudgeSelection,
     deleteSelection, copySelection, pasteClipboard, duplicateSelection,
     selectLevel, addLevel, editLevel, renameLevel, deleteLevel,
-    saveSettings, loadRegistry, registryAdmin, fetchProductLink
+    saveSettings, uploadIntroPhoto, loadRegistry, registryAdmin, fetchProductLink
   };
 
   /* ========================= MASTER RENDER ========================= */
@@ -4827,6 +5069,9 @@ export default function App() {
     <div className="rsvp-root">
       <style>{CSS + REGISTRY_CSS}</style>
       {body}
+      {state.view === "guest-landing" && state.introPending && landingIntroFrom(state.siteSettings) && (
+        <LandingIntro intro={landingIntroFrom(state.siteSettings)} onDone={() => { if (!state.previewMode) markIntroSeen(state.inviteCode); patch({ introPending: false }); }} />
+      )}
       {state.toast && <div className="toast">{state.toast}</div>}
       {state.view !== "admin" && state.view !== "admin-login" && state.view !== "venue-display" && (
         <button className="footer-link" onClick={() => patch({ view: "admin-login", adminInput: "", adminError: "" })}>Admin</button>

@@ -4,6 +4,31 @@ Notable changes to the RSVP app, newest first. See `plan.md`/`design.md` for the
 broader feature history (v1 → v3); this file tracks discrete fixes and changes
 made along the way.
 
+## 2026-12-15 — Landing photos chosen in admin
+
+**Feature:** **Settings → Landing photos** sets up the guests' photo intro:
+- **Photos:** add up to 12 from a phone or computer, then reorder them (Move up / Move down) or remove them.
+- **Text (all optional):** a caption on each photo, plus a title and a line under it over the last photo. A caption on the last photo now shows just above the title.
+- **Speed:** Slow, Normal or Quick.
+- **Turning it off:** with no photos saved there is no intro, and guests go straight to the seal. The placeholder photos are gone.
+- **Uploads:** photos are shrunk in the browser first (long edge 1600 px, JPEG, usually 100–400 KB). Re-saving the image also strips EXIF data, so no GPS location is uploaded.
+- **Storage:** photos are kept in D1 (new `intro_photos` table) and served from `/photos/intro/<id>` with long-lived caching. R2 isn't enabled on the account.
+- **When guests see changes:** uploads stay hidden from guests until **Save**. Saving also deletes stored photos the intro no longer uses.
+
+**Deploy note:** run the new `CREATE TABLE intro_photos` statement from `schema.sql` on the remote database before deploying.
+
+## 2026-12-15 — Landing photo intro (experimental, placeholder photos)
+
+**Feature:** the first time a guest opens their invite, a full-screen photo intro plays before the seal page:
+- **Photos:** each one fades into the next with a slow zoom, about 2.6 s apiece.
+- **Text (all optional):** a caption on any photo, plus a title and subtitle on the last one.
+- **Ending:** the intro fades away to reveal the seal.
+- **Skipping:** tapping anywhere skips it.
+- **Return visits:** it plays only once per invite on each device. The admin's **Preview as guest** always plays it.
+- **Reduce motion:** with that phone setting on, the photos fade without zooming.
+
+Photos and text live in `LANDING_INTRO` in `src/App.jsx`, and the photo files are in `public/intro/`. They are placeholders for now, and the config is shaped so it can move to admin Settings later.
+
 ## 2026-12-15 — Guest list: edit a household where it is
 
 **Fix:** tapping **Edit** on a household further down the guest list opened the form at the very top of the list, so you had to scroll all the way back up to make changes. The form now opens in place of that household's row. If the form's heading would end up under the sticky dashboard bar or below the screen, the page scrolls just enough to show it. **+ Add household** still opens its form at the top.
