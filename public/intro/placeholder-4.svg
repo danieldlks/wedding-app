@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1620" viewBox="0 0 1080 1620">
+<defs><radialGradient id="g" cx="40%" cy="35%" r="80%"><stop offset="0" stop-color="#C2A27A"/><stop offset="1" stop-color="#3B2E25"/></radialGradient></defs>
+<rect width="1080" height="1620" fill="url(#g)"/>
+<g fill="rgba(255,255,255,.16)"><circle cx="430" cy="640" r="120"/><path d="M250 1150c0-200 80-330 180-330s180 130 180 330z"/><circle cx="660" cy="690" r="110"/><path d="M500 1170c0-190 70-310 160-310s170 120 170 310z"/></g>
+<text x="540" y="230" text-anchor="middle" font-family="Georgia,serif" font-size="44" fill="rgba(255,255,255,.55)" letter-spacing="6">PLACEHOLDER PHOTO 4</text>
+</svg>

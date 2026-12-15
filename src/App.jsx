@@ -9,6 +9,32 @@ const FloorPlan3D = lazy(() => import("./FloorPlan3D.jsx"));
 /* =========================================================
    CONFIG — edit this block to personalise the invitation
    ========================================================= */
+// Landing photo intro (EXPERIMENTAL). Plays full-screen over the seal page the
+// first time a guest opens their invite, then fades away to reveal the seal.
+// Shaped so it can later come from admin Settings (photos chosen and ordered
+// there): every text field is optional; leave it "" to show no text.
+//   photos[].caption  small line over that photo (e.g. "Adelaide, 2021")
+//   title / subtitle  shown over the last photo (e.g. names and the date)
+const LANDING_INTRO = {
+  photos: [
+    { src: "/intro/placeholder-1.svg", caption: "" },
+    { src: "/intro/placeholder-2.svg", caption: "Where it started" },
+    { src: "/intro/placeholder-3.svg", caption: "" },
+    { src: "/intro/placeholder-4.svg", caption: "" },
+  ],
+  title: "Daniel & Faith",
+  subtitle: "06 · 08 · 2027",
+  secondsPerPhoto: 2.6,
+};
+const INTRO_SEEN_KEY = code => `introSeen:${code}`;
+function introSeen(code) { try { return localStorage.getItem(INTRO_SEEN_KEY(code)) === "1"; } catch { return false; } }
+function markIntroSeen(code) { try { localStorage.setItem(INTRO_SEEN_KEY(code), "1"); } catch { /* private mode */ } }
+// Start fetching the first photos while the invite itself is being looked up.
+if (typeof window !== "undefined") {
+  const code = new URLSearchParams(window.location.search).get("invite");
+  if (code && !introSeen(code)) LANDING_INTRO.photos.slice(0, 2).forEach(p => { new Image().src = p.src; });
+}
+
 const CONFIG = {
   coupleNames: "Daniel & Faith",
   // DEFAULTS only: the admin edits each event's name, date, start time, time
@@ -488,6 +514,24 @@ textarea.settings-input.settings-input-short{min-height:64px;}
 .spinner{width:16px;height:16px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;display:inline-block;animation:spin .7s linear infinite;vertical-align:-3px;margin-right:6px;}
 @keyframes spin{to{transform:rotate(360deg);}}
 .toast{position:fixed;bottom:calc(20px + var(--sab));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:12px 20px;border-radius:4px;font-size:13.5px;box-shadow:var(--shadow);z-index:60;}
+/* landing photo intro */
+.intro{position:fixed;inset:0;z-index:80;background:var(--ink);overflow:hidden;cursor:pointer;transition:opacity 1.3s ease;-webkit-tap-highlight-color:transparent;}
+.intro.leaving{opacity:0;pointer-events:none;}
+.intro.leaving.fast{transition-duration:.45s;}
+.intro-photo{position:absolute;inset:0;opacity:0;transition:opacity 1.4s ease;}
+.intro-photo img{width:100%;height:100%;object-fit:cover;display:block;transform-origin:50% 40%;}
+.intro-photo.on{opacity:1;}
+.intro-photo.on img{animation:intro-zoom var(--intro-zoom,4.5s) ease-out forwards;}
+@keyframes intro-zoom{from{transform:scale(1);}to{transform:scale(1.1);}}
+.intro-shade{position:absolute;inset:0;background:linear-gradient(to bottom,rgba(20,26,21,.25),transparent 35%,transparent 55%,rgba(20,26,21,.65));pointer-events:none;}
+.intro-text{position:absolute;left:0;right:0;bottom:calc(64px + var(--sab));padding:0 28px;text-align:center;color:var(--paper);pointer-events:none;}
+.intro-caption{font-family:var(--display);font-style:italic;font-size:clamp(17px,4vw,22px);opacity:0;transform:translateY(8px);transition:opacity 1s ease .5s,transform 1s ease .5s;text-shadow:0 1px 12px rgba(0,0,0,.45);}
+.intro-title{font-family:var(--display);font-weight:500;font-size:clamp(34px,9vw,60px);line-height:1.05;opacity:0;transform:translateY(10px);transition:opacity 1.2s ease .6s,transform 1.2s ease .6s;text-shadow:0 2px 18px rgba(0,0,0,.5);}
+.intro-sub{margin-top:10px;font-size:13px;letter-spacing:.22em;text-transform:uppercase;color:var(--gold-soft);opacity:0;transition:opacity 1.2s ease 1.1s;}
+.intro-text.show .intro-caption,.intro-text.show .intro-title{opacity:1;transform:none;}
+.intro-text.show .intro-sub{opacity:1;}
+.intro-skip{position:absolute;right:calc(18px + var(--sar));bottom:calc(18px + var(--sab));font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.6);pointer-events:none;}
+@media(prefers-reduced-motion:reduce){.intro-photo.on img{animation:none;}.intro-caption,.intro-title{transform:none;}}
 @media(prefers-reduced-motion:reduce){.seal{transition:none;}}
 
 /* seat map */
@@ -810,6 +854,61 @@ function InvalidInvite() {
         We couldn't match this link to an invitation. Double-check the QR code or link you were sent, or reach out
         to {CONFIG.coupleNames} directly.
       </p>
+    </div>
+  );
+}
+
+function LandingIntro({ intro, onDone }) {
+  const photos = intro.photos;
+  const last = photos.length - 1;
+  const perMs = intro.secondsPerPhoto * 1000;
+  const hasTitle = !!(intro.title || intro.subtitle);
+  const [i, setI] = useState(0);
+  const [started, setStarted] = useState(false);
+  const [leaving, setLeaving] = useState(null); // null | "slow" | "fast"
+  const doneRef = useRef(false);
+  const finish = speed => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    setLeaving(speed);
+    setTimeout(onDone, speed === "fast" ? 450 : 1300);
+  };
+  // Start once the first photo has loaded (or after 2.5 s, so a slow
+  // connection never leaves the guest staring at a blank screen).
+  useEffect(() => {
+    let off = false;
+    const go = () => { if (!off) setStarted(true); };
+    const img = new Image();
+    img.onload = img.onerror = go;
+    img.src = photos[0].src;
+    const t = setTimeout(go, 2500);
+    return () => { off = true; clearTimeout(t); };
+  }, []);
+  useEffect(() => {
+    if (!started) return;
+    // The last photo lingers a little longer when it carries the title.
+    const t = setTimeout(() => (i < last ? setI(i + 1) : finish("slow")), i === last && hasTitle ? perMs + 1600 : perMs);
+    return () => clearTimeout(t);
+  }, [i, started]);
+  return (
+    <div className={`intro${leaving ? " leaving" : ""}${leaving === "fast" ? " fast" : ""}`} style={{ "--intro-zoom": `${(perMs + 1400) / 1000}s` }}
+      onClick={() => finish("fast")} role="button" tabIndex={0} aria-label="Skip intro"
+      onKeyDown={e => { if (e.key === "Enter" || e.key === " " || e.key === "Escape") finish("fast"); }}>
+      {photos.map((p, j) => (
+        <div key={j} className={`intro-photo${started && j <= i ? " on" : ""}`}>
+          <img src={p.src} alt="" draggable={false} />
+        </div>
+      ))}
+      <div className="intro-shade" />
+      {photos.map((p, j) => p.caption && j !== last && (
+        <div key={j} className={`intro-text${started && j === i ? " show" : ""}`}><div className="intro-caption">{p.caption}</div></div>
+      ))}
+      <div className={`intro-text${started && i === last ? " show" : ""}`}>
+        {photos[last].caption && !hasTitle && <div className="intro-caption">{photos[last].caption}</div>}
+        {intro.title && <div className="intro-title">{intro.title}</div>}
+        {intro.subtitle && <div className="intro-sub">{intro.subtitle}</div>}
+      </div>
+      <div className="intro-skip">Tap to skip</div>
     </div>
   );
 }
@@ -3886,6 +3985,7 @@ export default function App() {
     openRows: {},
     qrModalCode: null,
     householdDraft: null,
+    introPending: false,
     editingCode: null,
     // admin: email guests (see EmailGuestsPanel)
     emailKind: "update", // update | reminder
@@ -3961,7 +4061,7 @@ export default function App() {
     const data = await apiGetInvite(invite);
     if (data) {
       const { site, ...rec } = data;
-      patch({ ready: true, view: "guest-landing", inviteCode: invite, currentRecord: rec, siteSettings: { deadlines: {}, capacities: {}, announcement: { message: "", until: "" }, events: {}, guestInfo: null, ...site } });
+      patch({ ready: true, view: "guest-landing", introPending: !introSeen(invite), inviteCode: invite, currentRecord: rec, siteSettings: { deadlines: {}, capacities: {}, announcement: { message: "", until: "" }, events: {}, guestInfo: null, ...site } });
     } else {
       patch({ ready: true, view: "invalid-invite" });
     }
@@ -4740,7 +4840,8 @@ export default function App() {
 
   function previewInvite(code) {
     const rec = state.guestList[code];
-    patch({ view: "guest-landing", inviteCode: code, currentRecord: rec, previewMode: true, adminAuthed: false });
+    // The admin preview always plays the intro, so you see what a first-time guest sees.
+    patch({ view: "guest-landing", introPending: true, inviteCode: code, currentRecord: rec, previewMode: true, adminAuthed: false });
   }
   function exitPreview() { patch({ view: "admin", adminAuthed: true, previewMode: false }); }
 
@@ -4827,6 +4928,9 @@ export default function App() {
     <div className="rsvp-root">
       <style>{CSS + REGISTRY_CSS}</style>
       {body}
+      {state.view === "guest-landing" && state.introPending && LANDING_INTRO.photos.length > 0 && (
+        <LandingIntro intro={LANDING_INTRO} onDone={() => { if (!state.previewMode) markIntroSeen(state.inviteCode); patch({ introPending: false }); }} />
+      )}
       {state.toast && <div className="toast">{state.toast}</div>}
       {state.view !== "admin" && state.view !== "admin-login" && state.view !== "venue-display" && (
         <button className="footer-link" onClick={() => patch({ view: "admin-login", adminInput: "", adminError: "" })}>Admin</button>
