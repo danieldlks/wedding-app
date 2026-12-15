@@ -154,10 +154,10 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function getSiteSettings(db) {
   const { results } = await db.prepare(
-    "SELECT key, value FROM app_settings WHERE key LIKE 'rsvp_deadline_%' OR key LIKE 'event_capacity_%' OR key LIKE 'announcement_%' OR key LIKE 'event_details_%' OR key = 'guest_info_items' OR key = 'admin_rsvp_alerts'"
+    "SELECT key, value FROM app_settings WHERE key LIKE 'rsvp_deadline_%' OR key LIKE 'event_capacity_%' OR key LIKE 'announcement_%' OR key LIKE 'event_details_%' OR key = 'guest_info_items' OR key = 'admin_rsvp_alerts' OR key = 'landing_intro'"
   ).all();
   const deadlines = {}, capacities = {}, announcement = { message: "", until: "" }, events = {};
-  let guestInfo = null;
+  let guestInfo = null, landingIntro = null;
   const notifications = { rsvpAlerts: true };
   for (const { key, value } of results) {
     if (key.startsWith("rsvp_deadline_") && DATE_RE.test(value || "")) deadlines[key.slice("rsvp_deadline_".length)] = value;
@@ -167,8 +167,9 @@ export async function getSiteSettings(db) {
     if (key.startsWith("event_details_")) { try { events[key.slice("event_details_".length)] = JSON.parse(value); } catch { /* ignore a corrupt row */ } }
     if (key === "admin_rsvp_alerts") notifications.rsvpAlerts = value !== "off";
     if (key === "guest_info_items") { try { guestInfo = JSON.parse(value); } catch { /* ignore */ } }
+    if (key === "landing_intro") { try { landingIntro = JSON.parse(value); } catch { /* ignore */ } }
   }
-  return { deadlines, capacities, announcement, events, guestInfo, notifications, registry: await getRegistrySettings(db) };
+  return { deadlines, capacities, announcement, events, guestInfo, landingIntro, notifications, registry: await getRegistrySettings(db) };
 }
 
 // Effective { id: { name, timeZone } } for emails: the admin's saved values over the code defaults.
@@ -178,8 +179,8 @@ export function resolveEvents(settings) {
 
 // The subset guests are allowed to see — capacities and notifications stay admin-only.
 export async function getGuestSiteSettings(db) {
-  const { deadlines, announcement, events, guestInfo, registry } = await getSiteSettings(db);
-  return { deadlines, announcement, events, guestInfo, registry };
+  const { deadlines, announcement, events, guestInfo, landingIntro, registry } = await getSiteSettings(db);
+  return { deadlines, announcement, events, guestInfo, landingIntro, registry };
 }
 
 export async function putSetting(db, key, value) {
@@ -198,4 +199,57 @@ export function isValidDate(s) {
   const [y, m, d] = s.split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+// Landing photo intro (see intro_photos in schema.sql).
+export const INTRO_MAX_PHOTOS = 12;
+export const INTRO_MAX_BYTES = 1_500_000;          // per photo, after the browser's resize
+const INTRO_MAX_STORED = INTRO_MAX_PHOTOS + 20;   // headroom for uploads not saved yet
+const INTRO_SPEEDS = [2, 2.6, 3.4];
+
+// Accepts base64 JPEG/WebP; checks the bytes really are that format.
+export async function addIntroPhoto(db, p) {
+  const mime = String(p?.mime || "");
+  if (mime !== "image/jpeg" && mime !== "image/webp") return { error: "Photos must be JPEG or WebP" };
+  let bytes;
+  try { bytes = Uint8Array.from(atob(String(p?.data || "")), c => c.charCodeAt(0)); } catch { return { error: "Invalid photo data" }; }
+  if (bytes.length < 100 || bytes.length > INTRO_MAX_BYTES) return { error: "Photo is empty or too large" };
+  const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const isWebp = String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP";
+  if ((mime === "image/jpeg" && !isJpeg) || (mime === "image/webp" && !isWebp)) return { error: "File isn't a valid photo" };
+  const { n } = await db.prepare("SELECT COUNT(*) AS n FROM intro_photos").first();
+  if (n >= INTRO_MAX_STORED) return { error: "Too many photos uploaded — save or remove some first" };
+  const id = crypto.randomUUID().replace(/-/g, "").slice(0, 20);
+  await db.prepare("INSERT INTO intro_photos (id, mime, data, created_at) VALUES (?, ?, ?, ?)")
+    .bind(id, mime, bytes.buffer, new Date().toISOString()).run();
+  return { id };
+}
+
+// Validates the admin's intro settings. Returns { clean } or { error }.
+export async function cleanLandingIntro(db, li) {
+  if (li === null) return { clean: null };
+  const photos = Array.isArray(li?.photos) ? li.photos : null;
+  if (!photos || photos.length > INTRO_MAX_PHOTOS) return { error: `Choose at most ${INTRO_MAX_PHOTOS} photos` };
+  const clean = {
+    photos: photos.map(ph => ({ id: String(ph?.id || ""), caption: String(ph?.caption || "").trim() })),
+    title: String(li.title || "").trim(),
+    subtitle: String(li.subtitle || "").trim(),
+    secondsPerPhoto: Number(li.secondsPerPhoto),
+  };
+  if (!INTRO_SPEEDS.includes(clean.secondsPerPhoto)) return { error: "Invalid speed" };
+  if (clean.title.length > 60 || clean.subtitle.length > 60) return { error: "Title and subtitle are limited to 60 characters" };
+  if (clean.photos.some(ph => ph.caption.length > 80)) return { error: "Captions are limited to 80 characters" };
+  const ids = clean.photos.map(ph => ph.id);
+  if (new Set(ids).size !== ids.length) return { error: "A photo is listed twice" };
+  if (ids.length) {
+    const { results } = await db.prepare(`SELECT id FROM intro_photos WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids).all();
+    if (results.length !== ids.length) return { error: "A photo is missing — upload it again" };
+  }
+  return { clean };
+}
+
+// After saving: drop stored photos the saved intro no longer uses.
+export async function pruneIntroPhotos(db, keepIds) {
+  if (!keepIds.length) { await db.prepare("DELETE FROM intro_photos").run(); return; }
+  await db.prepare(`DELETE FROM intro_photos WHERE id NOT IN (${keepIds.map(() => "?").join(",")})`).bind(...keepIds).run();
 }
