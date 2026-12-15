@@ -1373,8 +1373,18 @@ function AdminLogin({ state, actions }) {
 
 function HouseholdEditor({ state, actions }) {
   const d = state.householdDraft;
+  const ref = useRef(null);
+  // Editing opens in place of the guest's row. Nudge the page only if the
+  // form's heading would sit under the sticky dashboard bar or below the screen.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const barBottom = document.querySelector(".admin-topbar")?.getBoundingClientRect().bottom || 0;
+    const top = el.getBoundingClientRect().top;
+    if (top < barBottom + 8 || top > window.innerHeight - 160) window.scrollBy({ top: top - barBottom - 12, behavior: "smooth" });
+  }, [state.editingCode]);
   return (
-    <div className="row-card" style={{ padding: 18, marginBottom: 22, borderColor: "var(--sage)" }}>
+    <div ref={ref} className="row-card" style={{ padding: 18, marginBottom: state.editingCode ? 12 : 22, borderColor: "var(--sage)" }}>
       <h3 style={{ fontFamily: "var(--display)", fontSize: 20, marginTop: 0 }}>{state.editingCode ? "Edit household" : "Add a household"}</h3>
       <div className="field">
         <label>Household name (optional — auto-filled from guest names)</label>
@@ -1455,13 +1465,15 @@ function AdminGuestList({ state, actions }) {
       {!state.householdDraft && (
         <button className="btn btn-primary" style={{ marginBottom: 20 }} onClick={actions.startAddHousehold}>+ Add household</button>
       )}
-      {state.householdDraft && <HouseholdEditor state={state} actions={actions} />}
+      {state.householdDraft && !state.editingCode && <HouseholdEditor state={state} actions={actions} />}
       {records.length === 0 && !state.householdDraft && (
         <div className="empty-state"><div className="em-ic">✦</div>No households yet — add one to generate its QR code.</div>
       )}
       {records.map(([code, rec]) => {
         const open = !!state.openRows[code];
         const status = !rec.response ? "pending" : (rec.response.members.some(m => rec.invitedEvents.some(id => m.attending[id])) ? "yes" : "no");
+        // Edit opens right where the household is, not at the top of the list.
+        if (state.householdDraft && state.editingCode === code) return <HouseholdEditor key={code} state={state} actions={actions} />;
         return (
           <div className="row-card" key={code}>
             <div className="row-head" onClick={() => actions.toggleRow(code)}>
